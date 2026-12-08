@@ -1,0 +1,41 @@
+name: Lean 4 CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+      - name: lake build
+        run: lake build
+      - name: No Mathlib / no sorry audit
+        run: |
+          set -euo pipefail
+          if grep -nE '^\s*\[\[require\]\]' lakefile.toml lakefile.lean 2>/dev/null; then
+            echo "::error::lakefile declares a dependency (expected zero dependencies)"; exit 1
+          fi
+          python3 - <<'PY'
+          import json, sys
+          m = json.load(open("lake-manifest.json"))
+          if m.get("packages"):
+              print("::error::lake-manifest.json lists packages (expected none)"); sys.exit(1)
+          print("lake-manifest.json: no dependencies.")
+          PY
+          if grep -rnE '^\s*import\s+Mathlib' --include='*.lean' .; then
+            echo "::error::Mathlib import found"; exit 1
+          fi
+          if grep -rnwE 'sorry|admit|native_decide' --include='*.lean' .; then
+            echo "::error::sorry/admit/native_decide found"; exit 1
+          fi
+          if grep -rnE '^\s*(private\s+|protected\s+)?axiom\s' --include='*.lean' .; then
+            echo "::error::custom axiom declaration found"; exit 1
+          fi
+          echo "No Mathlib, no sorry/admit/native_decide, no custom axioms."
+      - name: Axiom audit (#print axioms)
+        run: bash scripts/check_axioms.sh axiom-audit.log

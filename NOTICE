@@ -1,0 +1,17 @@
+ecdlp-lake-template
+Copyright (c) 2026 Benjamin Stanley Frohman
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Author: Benjamin Stanley Frohman (ORCID: https://orcid.org/0009-0006-7068-3718)
+Repository: https://github.com/BenFrohman/ecdlp-lake-template
+
+Any use, reproduction, or redistribution, in whole or in part, must retain this NOTICE and
+credit Benjamin Stanley Frohman as the author.
+
+If you use this work, please cite: Benjamin Stanley Frohman, "ecdlp-lake-template: toy zero-Mathlib
+Lean 4 Pohlig–Hellman CRT solver (F7/F11 demo)", https://github.com/BenFrohman/ecdlp-lake-template, 2026.

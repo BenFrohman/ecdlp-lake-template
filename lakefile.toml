@@ -1,0 +1,8 @@
+# Copyright (c) 2026 Benjamin Stanley Frohman. Licensed under Apache-2.0.
+# Zero-Mathlib package: no [[require]] entries.
+name = "EcdlpLakeTemplate"
+version = "0.1.0"
+defaultTargets = ["EcdlpLakeTemplate"]
+
+[[lean_lib]]
+name = "EcdlpLakeTemplate"
