@@ -1,0 +1,210 @@
+name: Kernel certificate
+
+# Rebuilds the development with its pinned toolchain, scans every tracked .lean file for
+# sorry / admit / native_decide / axiom, runs collectAxioms (#print axioms) on every theorem
+# in every built module, re-checks every module with Lean's external kernel checker
+# (leanchecker / lean4checker), and uploads the kernel-certificate artifact.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel-certificate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan (toolchain from lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
+
+      - name: Toolchain and revision
+        run: |
+          mkdir -p cert-out
+          {
+            echo "commit: $(git rev-parse HEAD)"
+            echo "lean-toolchain: $(cat lean-toolchain)"
+            echo "elan --version: $(elan --version)"
+            echo "lean --version: $(lean --version)"
+            echo "lake --version: $(lake --version)"
+            echo "date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } | tee cert-out/environment.txt
+          cp lake-manifest.json cert-out/lake-manifest.json
+          sha256sum lake-manifest.json | tee cert-out/lake-manifest.json.sha256
+
+      - name: Get Mathlib cache (never rebuilds Mathlib from source)
+        run: |
+          if grep -q '"name": *"mathlib"' lake-manifest.json 2>/dev/null; then
+            lake exe cache get
+          else
+            echo "no mathlib dependency"
+          fi
+
+      - name: lake build
+        run: |
+          set -o pipefail
+          lake build 2>&1 | tee cert-out/build.log
+
+      - name: sorry / admit / native_decide / axiom scan
+        run: |
+          set -o pipefail
+          python3 - <<'PY' 2>&1 | tee cert-out/sorry-scan.txt
+          import re, subprocess, sys
+
+          def strip(s):
+              out = []; i = 0; d = 0
+              while i < len(s):
+                  if s.startswith('/-', i): d += 1; i += 2; continue
+                  if d and s.startswith('-/', i): d -= 1; i += 2; continue
+                  if d: i += 1; continue
+                  if s.startswith('--', i):
+                      j = s.find('\n', i); i = len(s) if j < 0 else j; continue
+                  if s[i] == '"':
+                      j = i + 1
+                      while j < len(s) and s[j] != '"': j += 2 if s[j] == '\\' else 1
+                      out.append('""'); i = j + 1; continue
+                  out.append(s[i]); i += 1
+              return ''.join(out)
+
+          files = subprocess.check_output(['git', 'ls-files', '*.lean']).decode().split()
+          bad = []
+          for f in files:
+              for n, l in enumerate(strip(open(f, encoding='utf-8').read()).split('\n'), 1):
+                  if re.search(r'\b(sorry|admit|native_decide)\b', l) or re.match(
+                      r'\s*(@\[[^\]]*\]\s*)?((private|protected|noncomputable|public|unsafe)\s+)*axiom\s', l
+                  ):
+                      bad.append(f'{f}:{n}: {l.strip()}')
+          print(f'Scanned {len(files)} tracked .lean files for sorry / admit / native_decide / axiom declarations (comments and strings ignored).')
+          print('\n'.join(bad) if bad else 'RESULT: 0 hits')
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: '#print axioms (collectAxioms) for every theorem in the built modules'
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import os, subprocess
+
+          files = subprocess.check_output(['git', 'ls-files', '*.lean']).decode().split()
+          roots = ['.lake/build/lib/lean', '.lake/build/lib', 'build/lib']
+          mods = []
+          for f in files:
+              if f.startswith(('.lake/', 'lake-packages/')) or os.path.basename(f) in ('lakefile.lean',):
+                  continue
+              rel = f[:-5]
+              if any(os.path.exists(os.path.join(r, rel + '.olean')) for r in roots):
+                  mods.append(rel.replace('/', '.'))
+          mods.sort()
+          open('cert-out/modules.txt', 'w').write('\n'.join(mods) + '\n')
+          names = ', '.join('`' + '.'.join('«' + p + '»' for p in m.split('.')) for m in mods)
+          imports = '\n'.join('import ' + '.'.join('«' + p + '»' for p in m.split('.')) for m in mods)
+          open('cert-out/KernelCertificateAudit.lean', 'w').write(f"""import Lean
+          {imports}
+
+          open Lean Elab Command
+
+          elab "#kernel_certificate_audit" : command => do
+            let env ← getEnv
+            let mods : Array Name := #[{names}]
+            for m in mods do
+              match env.getModuleIdx? m with
+              | none => IO.println s!"MODULE NOT LOADED {{m}}"
+              | some i =>
+                for n in (env.header.moduleData[i.toNat]!).constNames do
+                  match env.find? n with
+                  | some (.thmInfo _) =>
+                    if !n.isInternal then
+                      let ax ← collectAxioms n
+                      let axs := ", ".intercalate (ax.toList.map toString)
+                      if ax.isEmpty then IO.println s!"'{{n}}' does not depend on any axioms [module {{m}}]"
+                      else IO.println s!"'{{n}}' depends on axioms: [{{axs}}] [module {{m}}]"
+                  | _ => pure ()
+
+          #kernel_certificate_audit
+          """)
+          print(f'{len(mods)} modules')
+          PY
+          lake env lean cert-out/KernelCertificateAudit.lean > cert-out/axioms.raw.txt 2>&1 || { cat cert-out/axioms.raw.txt; exit 1; }
+          python3 - <<'PY' > cert-out/axioms.txt || { tail -50 cert-out/axioms.txt; exit 1; }
+          import re, sys
+
+          raw = open('cert-out/axioms.raw.txt').read().splitlines()
+          ok = {'propext', 'Classical.choice', 'Quot.sound'}
+          rows, bad = [], []
+          for l in raw:
+              if not l.strip():
+                  continue
+              m = re.match(r"'(.*)' depends on axioms: \[(.*)\] \[module (.*)\]$", l)
+              n = re.match(r"'(.*)' does not depend on any axioms \[module (.*)\]$", l)
+              if m:
+                  ax = [a.strip() for a in m.group(2).split(',')]
+                  rows.append((m.group(3), m.group(1), ax))
+                  if not set(ax) <= ok:
+                      bad.append(f'NONSTANDARD AXIOMS {m.group(1)}: {sorted(set(ax) - ok)}')
+              elif n:
+                  rows.append((n.group(2), n.group(1), []))
+              else:
+                  bad.append(f'UNEXPECTED OUTPUT: {l}')
+          rows.sort()
+          for mod, name, ax in rows:
+              print(f"'{name}' depends on axioms: [{', '.join(ax)}]" if ax else f"'{name}' does not depend on any axioms")
+          for b in bad:
+              print(b)
+          nmods = len({r[0] for r in rows})
+          if bad or not rows:
+              print(f'AUDIT FAIL: {len(bad)} problems, {len(rows)} theorems')
+              sys.exit(1)
+          print(f'AUDIT PASS: {len(rows)} theorems in {nmods} modules depend only on propext, Classical.choice, Quot.sound (or on no axioms)')
+          PY
+          tail -1 cert-out/axioms.txt
+
+      - name: External kernel re-check of every module (leanchecker / lean4checker, one module per run)
+        run: |
+          set -o pipefail
+          LEANBIN="$(dirname "$(elan which lean)")"
+          PREFIX="$(dirname "$LEANBIN")"
+          VER="$(sed 's/.*://' lean-toolchain | tr -d '[:space:]')"
+          if [ -f "$PREFIX/src/lean/LeanChecker.lean" ]; then
+            sed 's/target\.isPrefixOf m/target == m/' "$PREFIX/src/lean/LeanChecker.lean" > /tmp/LeanCheckerExact.lean
+            echo "checker: leanchecker source shipped with $VER (src/lean/LeanChecker.lean), prefix match -> exact match, run with lean --run" > cert-out/leanchecker.txt
+            if diff "$PREFIX/src/lean/LeanChecker.lean" /tmp/LeanCheckerExact.lean | sed 's/^/  patch: /' >> cert-out/leanchecker.txt; then
+              echo "FAIL: exact-match patch did not change /tmp/LeanCheckerExact.lean" | tee -a cert-out/leanchecker.txt
+              exit 1
+            fi
+            check() { lake env lean --run /tmp/LeanCheckerExact.lean -v "$1"; }
+          elif git ls-remote --exit-code --tags https://github.com/leanprover/lean4checker "refs/tags/$VER" >/dev/null; then
+            git clone -q --depth 1 --branch "$VER" https://github.com/leanprover/lean4checker /tmp/lean4checker
+            cp /tmp/lean4checker/Main.lean /tmp/Main.orig.lean
+            sed -i 's/target\.isPrefixOf m/target == m/' /tmp/lean4checker/Main.lean
+            (cd /tmp/lean4checker && lake build lean4checker)
+            echo "checker: lean4checker tag $VER ($(git -C /tmp/lean4checker rev-parse HEAD)), Main.lean prefix match -> exact match" > cert-out/leanchecker.txt
+            if diff /tmp/Main.orig.lean /tmp/lean4checker/Main.lean | sed 's/^/  patch: /' >> cert-out/leanchecker.txt; then
+              echo "FAIL: exact-match patch did not change /tmp/lean4checker/Main.lean" | tee -a cert-out/leanchecker.txt
+              exit 1
+            fi
+            check() { lake env /tmp/lean4checker/.lake/build/bin/lean4checker -v "$1"; }
+          else
+            echo "NOT RUN: toolchain $VER ships no leanchecker and lean4checker has no tag $VER" | tee cert-out/leanchecker.txt; exit 1
+          fi
+          while read -r m; do
+            [ -n "$m" ] || continue
+            if out=$(check "$m" 2>&1); then echo "$m: OK ($(echo "$out" | grep -c '^replaying') module replayed)"; else echo "$m: FAILED"; echo "$out" | tail -20; fi
+          done < cert-out/modules.txt | tee -a cert-out/leanchecker.txt
+          if grep -q ': FAILED$' cert-out/leanchecker.txt; then exit 1; fi
+          echo "RESULT: $(grep -c ': OK (' cert-out/leanchecker.txt) of $(grep -c . cert-out/modules.txt) modules replayed through the kernel, 0 failures" | tee -a cert-out/leanchecker.txt
+
+      - name: Upload certificate files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-certificate
+          path: cert-out/
