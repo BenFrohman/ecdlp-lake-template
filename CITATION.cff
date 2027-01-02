@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this formalization or paper, please cite it as below."
+authors:
+  - family-names: Frohman
+    given-names: Benjamin Stanley
+    orcid: "https://orcid.org/0009-0006-7068-3718"
+title: "Zero-Mathlib Formal Verification of Composite-Order Pohlig-Hellman and Garner CRT for Toy-Field Elliptic Curve Discrete Logarithms on y^2 = x^3 - x^2 - 12 in Lean 4"
+license: Apache-2.0
+repository-code: "https://github.com/BenFrohman/ecdlp-lake-template"

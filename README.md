@@ -1,5 +1,7 @@
 # ecdlp-lake-template
 
+[![Zenodo DOI](https://img.shields.io/badge/Zenodo%20DOI-pending%20Depositor-lightgrey)](paper/ecdlp-lake-template-paper.pdf)
+
 [![Lean 4 CI](https://github.com/BenFrohman/ecdlp-lake-template/actions/workflows/lean_action_ci.yml/badge.svg)](https://github.com/BenFrohman/ecdlp-lake-template/actions/workflows/lean_action_ci.yml)
 
 Zero-Mathlib, zero-`sorry` Lean 4 formalization of the Elliptic Curve Discrete
@@ -53,3 +55,11 @@ CI: `.github/workflows/lean_action_ci.yml` runs `leanprover/lean-action@v1`, the
 `lake build`, a grep audit (no Mathlib, no `sorry`/`admit`/`native_decide`, no custom `axiom`),
 and an axiom audit (`scripts/check_axioms.sh`) that re-runs the `#print axioms` commands and fails
 if any axiom outside `propext`, `Classical.choice`, `Quot.sound` appears, on pushes and PRs to `main`.
+
+## Paper and Certificate
+
+- **Full Paper (LaTeX + Lean 4):** [paper/ecdlp-lake-template-paper.pdf](paper/ecdlp-lake-template-paper.pdf)
+- **Pure Lean 4 Source & CI Certificate:** [paper/ecdlp-lake-template-lean-certificate.pdf](paper/ecdlp-lake-template-lean-certificate.pdf)
+- **Signed Manifest:** [paper/SHA256SUMS](paper/SHA256SUMS) and [paper/SHA256SUMS.sig](paper/SHA256SUMS.sig)
+- **Zenodo Paper DOI:** Pending Zenodo Depositor publication.
+- **License:** Paper CC BY 4.0 (© 2027 Benjamin Stanley Frohman); code Apache-2.0. Grok AI helped with scaffolding, not as a co-author.
