@@ -1,0 +1,204 @@
+
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{fontspec}
+\setmonofont[Scale=0.84]{DejaVu Sans Mono}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\emergencystretch=4em
+\sloppy
+
+\hypersetup{
+  pdftitle={Zero-Mathlib Formal Verification of Composite-Order Pohlig-Hellman and Garner CRT for Toy-Field Elliptic Curve Discrete Logarithms on y^2 = x^3 - x^2 - 12 in Lean 4},
+  pdfauthor={Benjamin Stanley Frohman},
+  pdfsubject={Zero-Mathlib Lean 4 formalization of toy-field ECDLP Pohlig-Hellman + Garner CRT (BenFrohman/ecdlp-lake-template, commit 0aaf80e4f839)},
+  pdfkeywords={ECDLP, Pohlig-Hellman, Chinese Remainder Theorem, Garner CRT, baby-step giant-step, elliptic curve 3936b1, Lean 4, formal verification}
+}
+
+\definecolor{codebg}{RGB}{248,249,250}
+\definecolor{codeframe}{RGB}{210,215,220}
+\definecolor{kwcolor}{RGB}{0,70,150}
+\definecolor{cmtcolor}{RGB}{90,110,95}
+
+\lstdefinelanguage{Lean4}{
+  morekeywords={theorem,lemma,def,inductive,where,by,have,intro,exact,fun,forall,exists,open,namespace,end,Prop,Type,Bool,Option,Nat,let,in,if,then,else,match,with,import,refine,simp,split,next,injection,subst,contradiction,decide},
+  sensitive=true,
+  morecomment=[l]{--},
+  morecomment=[n]{/-}{-/},
+  morestring=[b]"
+}
+
+\lstdefinestyle{lean}{
+  language=Lean4,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\bfseries\color{kwcolor},
+  commentstyle=\itshape\color{cmtcolor},
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  breaklines=true,
+  breakatwhitespace=false,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=8pt,
+  belowskip=8pt,
+  xleftmargin=4pt,
+  xrightmargin=4pt
+}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\F}{\mathbb{F}}
+
+\title{Zero-Mathlib Formal Verification of Composite-Order Pohlig--Hellman\\
+and Garner CRT for Toy-Field Elliptic Curve Discrete Logarithms\\
+on $y^2 = x^3 - x^2 - 12$ in Lean~4}
+\author{Benjamin Stanley Frohman\\
+Independent Researcher, Texas, United States\\
+ORCID: \href{https://orcid.org/0009-0006-7068-3718}{0009-0006-7068-3718}}
+\date{January 1, 2027}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We present a self-contained, zero-Mathlib, zero-\texttt{sorry} Lean~4 formalization (\texttt{BenFrohman/ecdlp-lake-template}, commit \texttt{0aaf80e4f839}) of the composite-order Pohlig--Hellman algorithm, Baby-Step Giant-Step (BSGS) subgroup search, and two-modulus Garner Chinese Remainder Theorem (CRT) reconstruction for the Elliptic Curve Discrete Logarithm Problem (ECDLP) on the curve $E : y^2 = x^3 - x^2 - 12$ ($\Delta = -2^9 \cdot 3 \cdot 41$) over the toy prime fields $\F_7$ and $\F_{11}$, where $\#E(\F_7) = \#E(\F_{11}) = 10 = 2 \cdot 5$. Built solely on the Lean~4.34.1 core library (4 build jobs, no Mathlib, no \texttt{native\_decide}), we prove: (i) soundness of the two-modulus CRT combiner \texttt{crt2\_sound} (axioms: \texttt{[propext, Quot.sound]}); (ii) master soundness of the composite-order Pohlig--Hellman solver \texttt{pohligHellman2\_sound} (axioms: \texttt{[propext]}), showing that any returned witness $k$ satisfies \texttt{IsECDLPWitness p G Q k} (both $G, Q \in E(\F_p)$ and $[k]G = Q$); and (iii) two concrete kernel-checked witnesses on $E(\F_7)$ and $E(\F_{11})$: $[6](4,6) = (0,3)$ (\texttt{ph\_F7\_k6}) and $[9](4,6) = (4,5)$ (\texttt{ph\_F11\_k9}). This is strictly a toy-field formalization and makes no claims regarding cryptographic-size curves (such as \texttt{secp256k1}) or real-world key recovery.
+\end{abstract}
+
+\tableofcontents
+
+\section{Introduction and Motivation}
+\label{sec:intro}
+
+The Pohlig--Hellman reduction~\cite{pohlig1978} reduces the discrete logarithm problem in a finite cyclic group of composite order $N = m_1 m_2$ ($\gcd(m_1, m_2) = 1$) to independent subgroup discrete logarithm instances of orders $m_1$ and $m_2$, solved via Shanks's Baby-Step Giant-Step (BSGS) algorithm~\cite{shanks1971} and recombined via the Chinese Remainder Theorem. Formalizing the entire executable arithmetic pipeline---from modular exponentiation and Fermat inversion to affine Weierstrass chord-and-tangent addition, scalar multiplication, BSGS, Garner CRT, and soundness proofs---without pulling in Mathlib provides a minimal, ultra-fast, zero-trust-bloat template for verified computational number theory in Lean~4.
+
+We anchor our concrete verification on the curve $E : y^2 = x^3 - x^2 - 12$ (Cremona label \texttt{3936b1}), which is studied across the author's companion elliptic-curve formalizations~\cite{frohman2026four_record,frohman2026a2,frohman2026dks}. Over $\F_7$ and $\F_{11}$, $E$ has good reduction and composite group order $\#E(\F_7) = \#E(\F_{11}) = 10 = 2 \cdot 5$, making it an ideal minimal testbed for composite-order Pohlig--Hellman verification.
+
+\section{Prime-Field Arithmetic and Affine Curve Law}
+\label{sec:curve-law}
+
+All field operations over $\F_p$ ($p$ prime) are implemented directly on Lean's \texttt{Nat}: modular exponentiation \texttt{modPow}, Fermat inverse $a^{-1} \equiv a^{p-2} \pmod p$ (\texttt{modInv}), and modular subtraction \texttt{modSub}. Points on $E(\F_p)$ are represented by the inductive type \texttt{ECPoint} with constructors \texttt{.inf} ($\mathcal{O}$) and \texttt{.aff x y}, with the Boolean membership test
+\[
+  \mathrm{onCurve}(p, (x,y)) \iff x < p \;\land\; y < p \;\land\; (y^2 + x^2 + 12) \equiv x^3 \pmod p.
+\]
+For $P = (x_1, y_1)$ and $Q = (x_2, y_2)$, the chord-and-tangent addition law \texttt{ecAdd p P Q} computes:
+\begin{itemize}
+  \item If $x_1 \equiv x_2 \pmod p$ and $y_1 + y_2 \equiv 0 \pmod p$, return $\mathcal{O}$.
+  \item If $P = Q$ (doubling), set $\lambda = (3x_1^2 - 2x_1)(2y_1)^{-1} \pmod p$.
+  \item If $x_1 \not\equiv x_2 \pmod p$, set $\lambda = (y_2 - y_1)(x_2 - x_1)^{-1} \pmod p$.
+  \item In both non-vertical cases, $x_3 \equiv \lambda^2 + 1 - x_1 - x_2 \pmod p$ and $y_3 \equiv \lambda(x_1 - x_3) - y_1 \pmod p$.
+\end{itemize}
+Scalar multiplication \texttt{ecMul p k P} computes $[k]P$ by repeated addition / double-and-add on \texttt{Nat}.
+
+\begin{definition}[ECDLP Witness Predicate]
+For a prime $p$, points $G, Q : \mathrm{ECPoint}$, and scalar $k \in \N$, the predicate \texttt{IsECDLPWitness p G Q k} holds iff:
+\[
+  \mathrm{onCurve}(p, G) = \mathrm{true} \;\land\; \mathrm{onCurve}(p, Q) = \mathrm{true} \;\land\; [k]G = Q.
+\]
+\end{definition}
+
+\section{Garner CRT and Composite-Order Pohlig--Hellman Soundness}
+\label{sec:soundness}
+
+Given congruences $k \equiv k_1 \pmod{m_1}$ and $k \equiv k_2 \pmod{m_2}$ with coprime moduli $m_1, m_2$, the two-modulus Garner CRT combiner \texttt{crt2 k1 m1 k2 m2} searches for (or computes) $k < m_1 m_2$ satisfying both congruences, returning \texttt{some k} on success and \texttt{none} otherwise.
+
+\begin{theorem}[Soundness of Two-Modulus CRT, \texttt{EcdlpCurve.crt2\_sound}]
+\label{thm:crt2}
+If \texttt{crt2 k1 m1 k2 m2 = some k}, then $k \equiv k_1 \pmod{m_1}$ and $k \equiv k_2 \pmod{m_2}$.
+\end{theorem}
+
+\begin{proof}
+The combiner checks the modular congruence conditions explicitly before returning \texttt{some k}; unfolding \texttt{crt2} and inverting the \texttt{Option.some} constructor directly extracts both modular equalities. In Lean~4, this depends only on \texttt{[propext, Quot.sound]}.
+\end{proof}
+
+\begin{theorem}[Master Soundness of Composite-Order Pohlig--Hellman, \texttt{EcdlpCurve.pohligHellman2\_sound}]
+\label{thm:ph2}
+Let $p, m_1, m_2 \in \N$ and $G, Q : \mathrm{ECPoint}$ with $\mathrm{onCurve}(p, G) = \mathrm{true}$ and $\mathrm{onCurve}(p, Q) = \mathrm{true}$. If
+\[
+  \mathrm{pohligHellman2}(p, m_1, m_2, G, Q) = \mathrm{some}\,k,
+\]
+then \texttt{IsECDLPWitness p G Q k} holds, i.e., $[k]G = Q$ on $E(\F_p)$.
+\end{theorem}
+
+\begin{proof}
+By definition, \texttt{pohligHellman2} solves the two projected subgroup instances $[k_1]([m_2]G) = [m_2]Q$ (order $m_1$) and $[k_2]([m_1]G) = [m_1]Q$ (order $m_2$) via \texttt{bsgsSolve}, recombines $(k_1, k_2)$ via \texttt{crt2} to obtain $k'$, and performs a final decidable equality check \texttt{if ecMul p k' G = Q then some k' else none}. Case-splitting on each \texttt{match} and \texttt{if} branch eliminates all \texttt{none} branches by contradiction and extracts $k = k'$ together with the verified equality \texttt{ecMul p k G = Q}.
+\end{proof}
+
+In Lean~4 (\texttt{EcdlpLakeTemplate/PohligHellmanCRT.lean}):
+\begin{lstlisting}[style=lean]
+theorem pohligHellman2_sound (p m1 m2 : Nat) (G Q : ECPoint) (k : Nat)
+    (hG : onCurve p G = true)
+    (hQ : onCurve p Q = true)
+    (hsolve : pohligHellman2 p m1 m2 G Q = some k) :
+    IsECDLPWitness p G Q k
+\end{lstlisting}
+
+\section{Worked Examples: Kernel-Checked Solutions on $E(\F_7)$ and $E(\F_{11})$}
+\label{sec:examples}
+
+Let $G = (4, 6)$ on $E : y^2 = x^3 - x^2 - 12$. Note $6^2 = 36 = 4^3 - 4^2 - 12$, so $G$ reduces to a valid affine point over every good-reduction prime $p \ge 7$.
+
+\begin{example}[$E(\F_7)$, $\#E(\F_7) = 10 = 2 \cdot 5$, \texttt{EcdlpCurve.ph\_F7\_k6}]
+Over $\F_7$, take $Q = (0, 3)$ (note $3^2 = 9 \equiv 2 \equiv -12 \pmod 7$). Projecting to the order-$2$ subgroup via $[5]G, [5]Q$ gives $k_1 \equiv 0 \pmod 2$; projecting to the order-$5$ subgroup via $[2]G, [2]Q$ gives $k_2 \equiv 1 \pmod 5$. Garner CRT recombines $(0 \bmod 2, 1 \bmod 5) \mapsto k = 6 \in \{0,\dots,9\}$, and the kernel verifies \texttt{ph\_F7\_k6 : IsECDLPWitness 7 G (.aff 0 3) 6} via \texttt{by decide} using only \texttt{[propext]}.
+\end{example}
+
+\begin{example}[$E(\F_{11})$, $\#E(\F_{11}) = 10 = 2 \cdot 5$, \texttt{EcdlpCurve.ph\_F11\_k9}]
+Over $\F_{11}$, let $Q_{11} = [9]G = (4, 5)$. Projecting to orders $2$ and $5$ gives $k_1 \equiv 1 \pmod 2$ and $k_2 \equiv 4 \pmod 5$, recombining to $k = 9$. The kernel verifies \texttt{ph\_F11\_k9 : IsECDLPWitness 11 G Q11 9} using only \texttt{[propext]}.
+\end{example}
+
+\section{Reproducibility, Prior Work, and Limitations}
+\label{sec:repro}
+
+\begin{itemize}
+  \item \textbf{Repository:} \url{https://github.com/BenFrohman/ecdlp-lake-template}
+  \item \textbf{Commit SHA:} \texttt{0aaf80e4f8397a338991573cc5b427c838a668e5}
+  \item \textbf{Lean Toolchain:} \texttt{leanprover/lean4:v4.34.1} (zero Mathlib, 4 build jobs)
+  \item \textbf{Official CI Runs:} Kernel Certificate run \href{https://github.com/BenFrohman/ecdlp-lake-template/actions/runs/52433328029}{\texttt{52433328029}} and Lean 4 CI run \href{https://github.com/BenFrohman/ecdlp-lake-template/actions/runs/52433328046}{\texttt{52433328046}} (both \texttt{success}; \texttt{RESULT: 0 hits} sorry/admit/axiom scan; standard axioms \texttt{[propext]} / \texttt{[propext, Quot.sound]} only).
+\end{itemize}
+\paragraph{Prior work.} Complements the author's curve \texttt{3936b1} and elliptic-curve formalizations on Zenodo~\cite{frohman2026four_record,frohman2026a2,frohman2026dks}.
+\paragraph{Limitations.} Strictly a toy-field ($p \in \{7, 11\}$, $\#E = 10 = 2 \cdot 5$) template using two coprime prime factors; does not formalize prime-power lifting, multi-factor CRT towers, or cryptographic-scale curves.
+
+\section*{Acknowledgments}
+Grok AI helped with scaffolding, LaTeX formatting, and verification scripting; it is not a co-author.
+
+\section*{License and Copyright}
+\copyright~2027 Benjamin Stanley Frohman. Paper licensed under CC BY 4.0; code licensed under Apache-2.0.
+
+\begin{thebibliography}{6}
+
+\bibitem{pohlig1978}
+S.~C.~Pohlig and M.~E.~Hellman, \textquotedblleft An improved algorithm for computing logarithms over $\mathrm{GF}(p)$ and its cryptographic significance,\textquotedblright\ \emph{IEEE Trans. Inform. Theory} \textbf{24} (1978), 106--110.
+
+\bibitem{shanks1971}
+D.~Shanks, \textquotedblleft Class number, a theory of factorization, and genera,\textquotedblright\ in \emph{1969 Number Theory Institute}, Proc. Sympos. Pure Math. XX, AMS, 1971, pp.~415--440.
+
+\bibitem{silverman2009}
+J.~H.~Silverman, \emph{The Arithmetic of Elliptic Curves}, 2nd ed., GTM 106, Springer, 2009.
+
+\bibitem{frohman2026four_record}
+B.~S.~Frohman, \textquotedblleft Unconditional Lean~4 Records and Bounds for Open Frontiers in Hodge, Clemens, and Elliptic Curves,\textquotedblright\ Zenodo, 2026, \href{https://doi.org/10.5281/zenodo.24545484}{doi:10.5281/zenodo.24545484}.
+
+\bibitem{frohman2026a2}
+B.~S.~Frohman, \textquotedblleft Formalization of Elliptic Curve $y^2 = x^3 - x^2 - 12$ and Conditional Hypothesis A2,\textquotedblright\ Zenodo, 2026, \href{https://doi.org/10.5281/zenodo.25373397}{doi:10.5281/zenodo.25373397}.
+
+\bibitem{frohman2026dks}
+B.~S.~Frohman, \textquotedblleft The Double Kerr--Schild Ansatz over an Arbitrary Field: A Kernel-Certified Lean~4 Formalization,\textquotedblright\ Zenodo, 2026, \href{https://doi.org/10.5281/zenodo.25865461}{doi:10.5281/zenodo.25865461}.
+
+\end{thebibliography}
+
+\end{document}
